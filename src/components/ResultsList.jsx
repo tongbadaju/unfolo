@@ -1,232 +1,295 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo } from 'react';
 
-// A simple, reusable icon component that shows a checkmark when `copied` is true.
-const CopyIcon = ({ copied }) => (
-    <svg xmlns="http://www.w3.org/2000/svg" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-        {copied ? (
-            <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-        ) : (
-            <path strokeLinecap="round" strokeLinejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 012-2v-8a2 2 0 01-2-2h-8a2 2 0 01-2 2v8a2 2 0 012 2z" />
-        )}
-    </svg>
-);
+const TABS = [
+  { id: 'unfollowers', label: 'Not following back', shortLabel: 'Unfollowers' },
+  { id: 'fans', label: 'Fans', shortLabel: 'Fans' },
+  { id: 'pending', label: 'Pending', shortLabel: 'Pending' },
+  { id: 'recentlyUnfollowed', label: 'Recently unfollowed', shortLabel: 'Unfollowed' },
+  { id: 'blocked', label: 'Blocked', shortLabel: 'Blocked' },
+];
 
-
-/**
- * A custom React hook for handling copy-to-clipboard functionality.
- * It provides a `copy` function and a `copied` state that automatically resets.
- * @returns {[boolean, function(string): void]} A tuple containing the copied state and the copy function.
- */
-const useCopyToClipboard = () => {
-    // State to track if text has just been copied.
-    const [copied, setCopied] = useState(false);
-
-    const copy = (text) => {
-        // Use the browser's native Clipboard API to write text.
-        navigator.clipboard.writeText(text).then(() => {
-            setCopied(true);
-            // Important: Reset the 'copied' state after 2 seconds for UI feedback.
-            setTimeout(() => setCopied(false), 2000);
-        });
-    };
-    return [copied, copy];
+const EMPTY_COPY = {
+  unfollowers: {
+    title: 'Everyone follows you back',
+    body: 'No accounts in your following list are missing from your followers.',
+  },
+  fans: {
+    title: 'No one-sided followers',
+    body: 'You are following back every account that follows you.',
+  },
+  pending: {
+    title: 'No pending requests',
+    body: 'You have no outgoing follow requests waiting for approval.',
+  },
+  recentlyUnfollowed: {
+    title: 'No recently unfollowed accounts',
+    body: 'This archive does not list any recently unfollowed profiles.',
+  },
+  blocked: {
+    title: 'No blocked profiles',
+    body: 'This archive does not list any blocked accounts.',
+  },
 };
 
-/**
- * The main component responsible for displaying the analysis results in tabs.
- * @param {{unfollowers: string[], fans: string[], pendingRequests: string[]}} props - The lists of users.
- */
-export default function ResultsList({ unfollowers, fans, pendingRequests, recentlyUnfollowed = [], blockedProfiles = [] }) {
-  // State to manage which tab ('unfollowers', 'fans', 'pending') is currently active.
-  const [activeTab, setActiveTab] = useState("unfollowers");
-  // State to hold the user's input from the search bar.
-  const [searchTerm, setSearchTerm] = useState("");
-  const [copiedAll, copyAll] = useCopyToClipboard();
+function useCopyToClipboard() {
+  const [copiedKey, setCopiedKey] = useState(null);
 
-  const handleCopyAll = (users) => {
-      const textToCopy = users.join('\n');
-      copyAll(textToCopy);
+  const copy = (text, key = 'default') => {
+    if (!navigator.clipboard) return;
+    navigator.clipboard.writeText(text).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 1800);
+    });
   };
 
-  /**
-   * useMemo is a crucial performance optimization. It caches the result of filtering the lists.
-   * The filtering logic only re-runs if one of the dependencies (`unfollowers`, `fans`, `pendingRequests`, `searchTerm`) changes.
-   * This prevents unnecessary re-filtering on every single render.
-   */
-  const lists = useMemo(() => ({
-    unfollowers: unfollowers.filter(u => u.toLowerCase().includes(searchTerm.toLowerCase())),
-    fans: fans.filter(u => u.toLowerCase().includes(searchTerm.toLowerCase())),
-    pending: pendingRequests.filter(u => u.toLowerCase().includes(searchTerm.toLowerCase())),
-    recentlyUnfollowed: recentlyUnfollowed.filter(u => u.toLowerCase().includes(searchTerm.toLowerCase())),
-    blocked: blockedProfiles.filter(u => u.toLowerCase().includes(searchTerm.toLowerCase())),
-  }), [unfollowers, fans, pendingRequests, recentlyUnfollowed, blockedProfiles, searchTerm]);
+  return [copiedKey, copy];
+}
 
-  // Determines which filtered list is currently active based on the activeTab state.
-  const activeList = 
-    activeTab === "unfollowers" ? lists.unfollowers :
-    activeTab === "fans" ? lists.fans :
-    activeTab === "pending" ? lists.pending :
-    activeTab === "recentlyUnfollowed" ? lists.recentlyUnfollowed :
-    lists.blocked;
+export default function ResultsList({
+  unfollowers = [],
+  fans = [],
+  pendingRequests = [],
+  recentlyUnfollowed = [],
+  blockedProfiles = [],
+}) {
+  const [activeTab, setActiveTab] = useState('unfollowers');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [sortOrder, setSortOrder] = useState('asc');
+  const [copiedKey, copy] = useCopyToClipboard();
 
-  // Gets the length of the *original*, unfiltered list for the current tab.
-  const originalListLength = 
-    activeTab === "unfollowers" ? unfollowers.length :
-    activeTab === "fans" ? fans.length :
-    activeTab === "pending" ? pendingRequests.length :
-    activeTab === "recentlyUnfollowed" ? recentlyUnfollowed.length :
-    blockedProfiles.length;
+  const rawLists = useMemo(
+    () => ({
+      unfollowers,
+      fans,
+      pending: pendingRequests,
+      recentlyUnfollowed,
+      blocked: blockedProfiles,
+    }),
+    [unfollowers, fans, pendingRequests, recentlyUnfollowed, blockedProfiles],
+  );
 
-  /**
-   * A helper function to render the content of a list.
-   * It handles three different states:
-   * 1. The list is completely empty.
-   * 2. The list has items, but the search term found no matches.
-   * 3. The list has items to display.
-   */
-  const renderList = (users, type) => {
-    // State 1: No users in the original list.
-    if (originalListLength === 0) {
-      return (
-        <div className="text-center py-16 px-6">
-          <div className="inline-block p-4 bg-green-100 rounded-full">
-            <svg className="h-10 w-10 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
-          </div>
-          <h3 className="mt-4 text-lg font-semibold text-gray-800">All Good Here!</h3>
-          <p className="text-gray-500 mt-1">
-            {type === "unfollowers" ? "Everyone you follow is following you back." : 
-             type === "fans" ? "You're following back all of your fans." :
-             type === "pending" ? "You have no pending follow requests." :
-             type === "recentlyUnfollowed" ? "You haven't recently unfollowed anyone." :
-             "You have no blocked profiles."}
-          </p>
-        </div>
-      );
-    }
-    
-    // State 2: No search results found.
-    if (users.length === 0 && searchTerm) {
-      return <p className="text-center py-12 text-gray-500">No users found for "{searchTerm}".</p>
-    }
+  const activeOriginalList = rawLists[activeTab];
 
-    // State 3: Render the list of users.
-    return (
-      <ul className="divide-y divide-gray-100">
-        {users.map((username) => (
-          <ListItem key={username} username={username} type={type} />
-        ))}
-      </ul>
+  const filteredList = useMemo(() => {
+    const query = searchTerm.trim().toLowerCase();
+    const matched = query
+      ? activeOriginalList.filter((u) => u.toLowerCase().includes(query))
+      : [...activeOriginalList];
+
+    matched.sort((a, b) =>
+      sortOrder === 'asc'
+        ? a.localeCompare(b, undefined, { sensitivity: 'base' })
+        : b.localeCompare(a, undefined, { sensitivity: 'base' }),
     );
+    return matched;
+  }, [activeOriginalList, searchTerm, sortOrder]);
+
+  const handleCopyAll = () => {
+    if (filteredList.length === 0) return;
+    copy(filteredList.join('\n'), '__all__');
   };
+
+  const handleExportTxt = () => {
+    if (filteredList.length === 0) return;
+    const blob = new Blob([filteredList.join('\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `unfolo-${activeTab}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const activeMeta = TABS.find((t) => t.id === activeTab);
 
   return (
-    <div className="bg-white rounded-lg shadow-md w-full max-w-2xl overflow-hidden">
-      {/* Tab Navigation */}
-      <div className="border-b border-gray-200">
-        <nav className="flex overflow-x-auto">
-          <TabButton title="Not Following Back" count={unfollowers.length} active={activeTab === 'unfollowers'} onClick={() => setActiveTab('unfollowers')} />
-          <TabButton title="Fans" count={fans.length} active={activeTab === 'fans'} onClick={() => setActiveTab('fans')} />
-          <TabButton title="Pending" count={pendingRequests.length} active={activeTab === 'pending'} onClick={() => setActiveTab('pending')} />
-          <TabButton title="Recently Unfollowed" count={recentlyUnfollowed.length} active={activeTab === 'recentlyUnfollowed'} onClick={() => setActiveTab('recentlyUnfollowed')} />
-          <TabButton title="Blocked" count={blockedProfiles.length} active={activeTab === 'blocked'} onClick={() => setActiveTab('blocked')} />
+    <div className="w-full">
+      {/* Underline tabs — wraps cleanly without horizontal scrolling */}
+      <div className="border-b border-[var(--color-border)]">
+        <nav className="flex flex-wrap items-center gap-x-5 sm:gap-x-6 gap-y-1" role="tablist" aria-label="Result categories">
+          {TABS.map((tab) => {
+            const count = rawLists[tab.id].length;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setSearchTerm('');
+                }}
+                className={`relative py-3 text-sm transition-colors cursor-pointer whitespace-nowrap flex items-baseline gap-2 border-b-2 -mb-px ${
+                  isActive
+                    ? 'border-[var(--color-ink)] text-[var(--color-ink)] font-medium'
+                    : 'border-transparent text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)]'
+                }`}
+              >
+                <span className="hidden sm:inline">{tab.label}</span>
+                <span className="sm:hidden">{tab.shortLabel}</span>
+                <span
+                  className={`font-mono text-xs tabular-nums ${
+                    isActive ? 'text-[var(--color-primary-ink)]' : 'text-[var(--color-ink-muted)]'
+                  }`}
+                >
+                  {count}
+                </span>
+              </button>
+            );
+          })}
         </nav>
       </div>
 
-      {/* Search and Action Bar */}
-      <div className="p-4 bg-gray-50 border-b border-gray-200">
-        <div className="flex gap-2 items-stretch">
-            <input
-                type="text"
-                placeholder={`Search in ${activeTab}...`}
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-gray-300 rounded-md focus:outline-none focus:ring-1 focus:ring-[var(--color-primary)]"
-            />
+      {/* Controls row */}
+      <div className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--color-border)]">
+        <div className="relative flex-1 max-w-sm">
+          <svg
+            className="w-4 h-4 text-[var(--color-ink-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={1.75}
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" />
+          </svg>
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder={`Filter ${activeOriginalList.length} ${activeMeta?.shortLabel.toLowerCase()}…`}
+            className="w-full pl-9 pr-8 py-2 text-sm bg-transparent border border-[var(--color-border)] rounded-md text-[var(--color-ink)] placeholder:text-[var(--color-ink-muted)] focus:outline-none focus:border-[var(--color-ink)] transition-colors"
+            aria-label="Filter usernames"
+          />
+          {searchTerm && (
             <button
-                onClick={() => handleCopyAll(activeList)}
-                disabled={activeList.length === 0}
-                className="flex flex-shrink-0 items-center gap-2 px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-md hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              type="button"
+              onClick={() => setSearchTerm('')}
+              aria-label="Clear filter"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] cursor-pointer"
             >
-                <CopyIcon copied={copiedAll} />
-                <span className="text-nowrap">{copiedAll ? 'Copied!' : 'Copy All'}</span>
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
             </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-4 text-xs sm:text-sm">
+          <button
+            type="button"
+            onClick={() => setSortOrder((s) => (s === 'asc' ? 'desc' : 'asc'))}
+            className="text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] transition-colors cursor-pointer font-mono"
+            title="Toggle alphabetical order"
+          >
+            {sortOrder === 'asc' ? 'A–Z' : 'Z–A'}
+          </button>
+
+          <span className="h-3.5 w-px bg-[var(--color-border)]" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={handleCopyAll}
+            disabled={filteredList.length === 0}
+            className="text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          >
+            {copiedKey === '__all__' ? 'Copied' : 'Copy all'}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportTxt}
+            disabled={filteredList.length === 0}
+            className="text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          >
+            Export .txt
+          </button>
         </div>
       </div>
 
-      {/* Scrollable List Container */}
-      <div className="max-h-[60vh] overflow-y-auto">
-        {/* Conditional rendering to display the correct active list. */}
-        {activeTab === "unfollowers" ? renderList(lists.unfollowers, "unfollowers") :
-         activeTab === "fans" ? renderList(lists.fans, "fans") :
-         activeTab === "pending" ? renderList(lists.pending, "pending") :
-         activeTab === "recentlyUnfollowed" ? renderList(lists.recentlyUnfollowed, "recentlyUnfollowed") :
-         renderList(lists.blocked, "blocked")}
-      </div>
+      {/* Results list */}
+      {activeOriginalList.length === 0 ? (
+        <div className="py-16 text-center">
+          <p className="text-sm font-medium text-[var(--color-ink)]">
+            {EMPTY_COPY[activeTab].title}
+          </p>
+          <p className="mt-1 text-sm text-[var(--color-ink-secondary)]">
+            {EMPTY_COPY[activeTab].body}
+          </p>
+        </div>
+      ) : filteredList.length === 0 ? (
+        <div className="py-14 text-center">
+          <p className="text-sm text-[var(--color-ink-secondary)]">
+            No accounts match <span className="font-mono text-[var(--color-ink)]">“{searchTerm}”</span>.
+          </p>
+        </div>
+      ) : (
+        <div className="max-h-[62vh] overflow-y-auto overflow-x-hidden overscroll-x-none">
+          <ul className="divide-y divide-[var(--color-border)]">
+            {filteredList.map((username, idx) => {
+              const isCopied = copiedKey === username;
+              return (
+                <li
+                  key={username}
+                  className="py-3 px-1 flex items-center justify-between gap-4 hover:bg-[var(--color-surface)] rounded-sm transition-colors group"
+                >
+                  <div className="flex items-center gap-4 min-w-0">
+                    <span className="w-8 font-mono text-xs text-[var(--color-ink-muted)] tabular-nums text-right flex-shrink-0">
+                      {idx + 1}
+                    </span>
+                    <a
+                      href={`https://instagram.com/${username}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-sm font-medium text-[var(--color-ink)] hover:text-[var(--color-primary-ink)] truncate transition-colors"
+                    >
+                      {username}
+                    </a>
+                  </div>
+
+                  <div className="flex items-center gap-4 flex-shrink-0 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => copy(username, username)}
+                      className={`cursor-pointer transition-colors ${
+                        isCopied
+                          ? 'text-[var(--color-primary-ink)] font-medium'
+                          : 'text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]'
+                      }`}
+                    >
+                      {isCopied ? 'Copied' : 'Copy'}
+                    </button>
+                    <a
+                      href={`https://instagram.com/${username}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] transition-colors"
+                    >
+                      <span>Open</span>
+                      <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.75}>
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M7 17L17 7M17 7H9M17 7v8" />
+                      </svg>
+                    </a>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {filteredList.length > 0 && (
+        <div className="pt-4 mt-2 border-t border-[var(--color-border)] flex items-center justify-between text-xs text-[var(--color-ink-muted)]">
+          <span className="tabular-nums">
+            Showing {filteredList.length} of {activeOriginalList.length}
+          </span>
+          <span>Click any username to open on Instagram.</span>
+        </div>
+      )}
     </div>
   );
 }
-
-/**
- * A reusable component for a single navigation tab.
- */
-const TabButton = ({ title, count, active, onClick }) => {
-  return (
-    <button className={`flex-1 p-3 sm:p-4 text-sm font-medium border-b-2 transition-colors ${active ? 'border-[var(--color-primary)] text-[var(--color-primary)]' : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'}`} onClick={onClick}>
-      
-      {/* This is a clever responsive trick: show different text based on screen size. */}
-      <span className="hidden sm:inline">{title}</span>
-      <span className="sm:hidden">{title === 'Not Following Back' ? 'Unfollowers' : title}</span>
-      
-      {/* Display the count badge only if there are users in the list. */}
-      {count > 0 && (
-        <span className={`ml-2 px-2 py-0.5 text-xs rounded-full ${active ? `bg-[var(--color-primary)]/10 text-[var(--color-primary)]` : `bg-gray-200 text-gray-700`}`}>
-          {count}
-        </span>
-      )}
-    </button>
-  );
-};
-
-/**
- * A component that represents a single user row in the list.
- */
-const ListItem = ({ username, type }) => {
-  const [copied, copy] = useCopyToClipboard();
-  
-  // This logic robustly handles usernames that start with symbols (e.g., '_username').
-  // It finds the first actual letter for the avatar initial.
-  const firstLetter = username.replace(/^[^a-zA-Z]+/, '').charAt(0);
-  const initial = (firstLetter || '#').toUpperCase(); // Fallback to '#' if no letter is found.
-  
-  // Dynamically set the avatar background color based on the list type.
-  const bgColor = 
-    type === "unfollowers" ? "bg-red-400" :
-    type === "fans" ? "bg-green-500" :
-    "bg-gray-400";
-
-  return (
-    <li className="p-3 hover:bg-gray-50 transition-colors">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className={`flex-shrink-0 w-10 h-10 rounded-full ${bgColor} flex items-center justify-center text-white font-bold text-lg`}>
-            {initial}
-          </div>
-          <span className="font-medium text-gray-800 truncate">{username}</span>
-        </div>
-        <div className="flex items-center gap-2 flex-shrink-0">
-            <button onClick={() => copy(username)} className="p-2 text-gray-400 hover:text-[var(--color-primary)] hover:bg-gray-100 rounded-full transition-colors cursor-pointer">
-                <CopyIcon copied={copied} />
-            </button>
-            <a 
-              href={`https://instagram.com/${username}`} 
-              target="_blank" 
-              rel="noopener noreferrer" 
-              className="px-3 py-1.5 rounded-md text-sm font-semibold text-white bg-[var(--color-primary)] hover:bg-opacity-90 transition-colors"
-            >
-              Profile
-            </a>
-        </div>
-      </div>
-    </li>
-  );
-};

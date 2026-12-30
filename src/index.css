@@ -2,8 +2,60 @@
 
 :root {
   --color-primary: #74C443;
+  --color-primary-ink: #3D7A1B;
+  --color-bg: #FFFFFF;
+  --color-surface: #F7F7F5;
+  --color-ink: #111110;
+  --color-ink-secondary: #5A5A54;
+  --color-ink-muted: #8A8A82;
+  --color-border: #E6E6E1;
+  --color-border-strong: #CECEC7;
+  --color-danger: #B42318;
+  --color-danger-bg: #FEF3F2;
 }
 
-body, #root, .main-content {
-  padding-top: 0;
+@layer base {
+  html {
+    background-color: var(--color-bg);
+    color: var(--color-ink);
+    font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+    overflow-x: hidden;
+    overscroll-behavior-x: none;
+  }
+
+  body {
+    margin: 0;
+    background-color: var(--color-bg);
+    color: var(--color-ink);
+    line-height: 1.5;
+    overflow-x: hidden;
+    overscroll-behavior-x: none;
+  }
+
+  ::selection {
+    background-color: rgba(116, 196, 67, 0.22);
+    color: var(--color-ink);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.28s ease-out both;
 }

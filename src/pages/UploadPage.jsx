@@ -1,64 +1,73 @@
 import React, { useState, useRef, useCallback } from 'react';
-import JSZip from 'jszip'; // A library for reading .zip files in JavaScript.
+import { Link } from 'react-router-dom';
+import JSZip from 'jszip';
 import ResultsList from '../components/ResultsList';
-import { useNavigate } from 'react-router-dom';
+
+function formatFileSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function extractUsernamesFromOptionalList(data, oldKey) {
+  if (Array.isArray(data)) {
+    return data.flatMap((item) => {
+      const label = item.label_values?.find((lv) => lv.label === 'Username');
+      if (label?.value) return [label.value];
+      if (Array.isArray(item.string_list_data)) {
+        return item.string_list_data.map((e) => e.value).filter(Boolean);
+      }
+      return [];
+    });
+  }
+  if (oldKey && Array.isArray(data?.[oldKey])) {
+    return data[oldKey].flatMap((item) =>
+      Array.isArray(item.string_list_data)
+        ? item.string_list_data.map((e) => e.value).filter(Boolean)
+        : [],
+    );
+  }
+  return [];
+}
 
 export default function UploadPage() {
-  const navigate = useNavigate();
-  // State to hold the final lists of users.
   const [notFollowingBack, setNotFollowingBack] = useState([]);
   const [fans, setFans] = useState([]);
   const [pendingRequests, setPendingRequests] = useState([]);
   const [recentlyUnfollowed, setRecentlyUnfollowed] = useState([]);
   const [blockedProfiles, setBlockedProfiles] = useState([]);
+  const [stats, setStats] = useState({ followers: 0, following: 0, mutual: 0 });
 
-  // UI state management.
-  const [loading, setLoading] = useState(false); // Manages the loading spinner during processing.
-  const [file, setFile] = useState(null); // Holds the uploaded .zip file object.
-  const [showResults, setShowResults] = useState(false); // Toggles the visibility of the results section.
-  const [error, setError] = useState(null); // Stores any error messages to display to the user.
-  const [isDragging, setIsDragging] = useState(false); // Tracks if a file is being dragged over the dropzone for UI feedback.
+  const [loading, setLoading] = useState(false);
+  const [file, setFile] = useState(null);
+  const [showResults, setShowResults] = useState(false);
+  const [error, setError] = useState(null);
+  const [isDragging, setIsDragging] = useState(false);
 
-  // Refs to interact with DOM elements directly.
-  const fileInputRef = useRef(null); // A reference to the hidden file input element.
-  const resultsRef = useRef(null); // A reference to the results container for smooth scrolling.
+  const fileInputRef = useRef(null);
+  const resultsRef = useRef(null);
 
-  /**
-   * A centralized function to validate and set the uploaded file.
-   * This is used by both the file input and the drag-and-drop handler.
-   * @param {File} selectedFile - The file object to validate.
-   */
   const validateAndSetFile = (selectedFile) => {
     if (!selectedFile) return;
 
-    // Crucial check to ensure the user uploads the correct file type.
-    if (!selectedFile.name.endsWith('.zip')) {
-      setError('Please select a .zip file');
+    if (!selectedFile.name.toLowerCase().endsWith('.zip')) {
+      setError('Unsupported file type. Please select the .zip archive downloaded from Instagram.');
       return;
     }
-    // If valid, update the state.
+
     setFile(selectedFile);
     setShowResults(false);
     setError(null);
   };
-  
-  /**
-   * Handles file selection when the user clicks the upload area.
-   * @param {React.ChangeEvent<HTMLInputElement>} e - The input change event.
-   */
+
   const handleFileSelect = (e) => {
-    validateAndSetFile(e.target.files[0]);
-    // Important: Reset the input value to allow re-uploading the same file if needed.
+    validateAndSetFile(e.target.files?.[0]);
     e.target.value = '';
   };
 
-  // --- Drag and Drop Event Handlers ---
-  // useCallback is used for performance optimization, preventing these functions
-  // from being recreated on every render unless their dependencies change.
-
   const handleDragEnter = useCallback((e) => {
-    e.preventDefault(); // Prevents the browser's default behavior (e.g., opening the file).
-    e.stopPropagation(); // Stops the event from bubbling up to parent elements.
+    e.preventDefault();
+    e.stopPropagation();
     setIsDragging(true);
   }, []);
 
@@ -68,231 +77,207 @@ export default function UploadPage() {
     setIsDragging(false);
   }, []);
 
-  /**
-   * This handler is essential. Without preventing the default behavior on dragOver,
-   * the 'drop' event will not fire.
-   */
   const handleDragOver = useCallback((e) => {
-    e.preventDefault(); 
+    e.preventDefault();
     e.stopPropagation();
   }, []);
 
-  /**
-   * Handles the actual file drop, validates it, and updates the state.
-   */
   const handleDrop = useCallback((e) => {
     e.preventDefault();
     e.stopPropagation();
     setIsDragging(false);
 
-    // Access the dropped files from the dataTransfer object.
     if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       validateAndSetFile(e.dataTransfer.files[0]);
-      e.dataTransfer.clearData(); // Recommended for cleanup.
+      e.dataTransfer.clearData();
     }
   }, []);
 
-
-  /**
-   * The core logic for processing the uploaded ZIP file.
-   * This function is asynchronous because reading and unzipping files takes time.
-   */
   const processFile = async () => {
     if (!file) {
-      alert('Please upload a ZIP file first.');
+      setError('Select a ZIP file before running the analysis.');
       return;
     }
 
     setLoading(true);
+    setError(null);
 
     try {
-      // Initialize JSZip and load the file from memory.
       const zip = new JSZip();
       const loadedZip = await zip.loadAsync(file);
+      const paths = Object.keys(loadedZip.files);
 
-      // --- Find the required JSON files within the ZIP structure ---
-      // This is the most critical part, as it relies on Instagram's data export structure.
-      const followersPath = Object.keys(loadedZip.files).find(path =>
-        path.endsWith('connections/followers_and_following/followers_1.json')
+      const followersPath = paths.find((path) =>
+        path.endsWith('connections/followers_and_following/followers_1.json'),
       );
-      const followingPath = Object.keys(loadedZip.files).find(path =>
-        path.endsWith('connections/followers_and_following/following.json')
+      const followingPath = paths.find((path) =>
+        path.endsWith('connections/followers_and_following/following.json'),
       );
-      // The pending requests file is optional, so the app won't break if it's not found.
-      const pendingRequestsPath = Object.keys(loadedZip.files).find(path =>
-        path.endsWith('connections/followers_and_following/pending_follow_requests.json')
+      const pendingRequestsPath = paths.find((path) =>
+        path.endsWith('connections/followers_and_following/pending_follow_requests.json'),
       );
-      const recentlyUnfollowedPath = Object.keys(loadedZip.files).find(path =>
-        path.endsWith('connections/followers_and_following/recently_unfollowed_profiles.json')
+      const recentlyUnfollowedPath = paths.find((path) =>
+        path.endsWith('connections/followers_and_following/recently_unfollowed_profiles.json'),
       );
-      const blockedProfilesPath = Object.keys(loadedZip.files).find(path =>
-        path.endsWith('connections/followers_and_following/blocked_profiles.json')
+      const blockedProfilesPath = paths.find((path) =>
+        path.endsWith('connections/followers_and_following/blocked_profiles.json'),
       );
 
-      // A crucial guard clause to ensure the essential files are present.
       if (!followersPath || !followingPath) {
-        alert('Required files (followers_1.json, following.json) not found in ZIP.');
+        setError(
+          'Could not find followers_1.json and following.json inside this archive. Make sure you exported Connections in JSON format.',
+        );
         setLoading(false);
         return;
       }
 
-      // --- Asynchronously read the content of each file as a string ---
-      const followersRaw = await loadedZip.files[followersPath].async('string');
-      const followingRaw = await loadedZip.files[followingPath].async('string');
+      const [followersRaw, followingRaw] = await Promise.all([
+        loadedZip.files[followersPath].async('string'),
+        loadedZip.files[followingPath].async('string'),
+      ]);
 
-      // --- Parse the JSON strings into JavaScript objects ---
       const followersData = JSON.parse(followersRaw);
       const followingData = JSON.parse(followingRaw);
 
-      // Process pending requests only if the file was found.
       let pendingRequestsList = [];
       if (pendingRequestsPath) {
-        const pendingRequestsRaw = await loadedZip.files[pendingRequestsPath].async('string');
-        const pendingRequestsData = JSON.parse(pendingRequestsRaw);
-        
-        // Handle different formats of pending requests (Instagram format changes)
-        if (Array.isArray(pendingRequestsData)) {
-          // New format: array of items with label_values
-          pendingRequestsList = pendingRequestsData.flatMap(item => {
-            const usernameLabel = item.label_values?.find(lv => lv.label === 'Username');
-            return usernameLabel ? [usernameLabel.value] : [];
-          });
-        } else if (pendingRequestsData.relationships_follow_requests_sent) {
-          // Old format
-          pendingRequestsList = pendingRequestsData.relationships_follow_requests_sent.flatMap(item =>
-            item.string_list_data.map(entry => entry.value)
-          );
-        }
+        const raw = await loadedZip.files[pendingRequestsPath].async('string');
+        pendingRequestsList = extractUsernamesFromOptionalList(
+          JSON.parse(raw),
+          'relationships_follow_requests_sent',
+        );
       }
 
-      // Process recently unfollowed only if the file was found.
       let recentlyUnfollowedList = [];
       if (recentlyUnfollowedPath) {
         const raw = await loadedZip.files[recentlyUnfollowedPath].async('string');
-        const data = JSON.parse(raw);
-        if (Array.isArray(data)) {
-          recentlyUnfollowedList = data.flatMap(item => {
-            const usernameLabel = item.label_values?.find(lv => lv.label === 'Username');
-            return usernameLabel ? [usernameLabel.value] : [];
-          });
-        }
+        recentlyUnfollowedList = extractUsernamesFromOptionalList(JSON.parse(raw));
       }
 
-      // Process blocked profiles only if the file was found.
       let blockedProfilesList = [];
       if (blockedProfilesPath) {
         const raw = await loadedZip.files[blockedProfilesPath].async('string');
-        const data = JSON.parse(raw);
-        if (Array.isArray(data)) {
-          blockedProfilesList = data.flatMap(item => {
-            const usernameLabel = item.label_values?.find(lv => lv.label === 'Username');
-            return usernameLabel ? [usernameLabel.value] : [];
-          });
-        }
+        blockedProfilesList = extractUsernamesFromOptionalList(JSON.parse(raw));
       }
 
-      // --- Extract usernames from the complex data structures ---
-      const followers = followersData.flatMap(item =>
-        item.string_list_data.map(entry => entry.value)
+      const followers = followersData.flatMap((item) =>
+        Array.isArray(item.string_list_data)
+          ? item.string_list_data.map((entry) => entry.value).filter(Boolean)
+          : [],
       );
-      
-      // The 'following' file has a different structure, so we map over `item.title`.
-      const following = followingData.relationships_following.map(item => item.title);
 
-      // --- Core comparison logic to find unfollowers and fans ---
-      const notFollowing = following.filter(user => !followers.includes(user));
-      const fansList = followers.filter(user => !following.includes(user));
+      const following = (followingData.relationships_following || [])
+        .map((item) => item.title)
+        .filter(Boolean);
 
-      // --- Update the state with the final results ---
+      const followerSet = new Set(followers);
+      const followingSet = new Set(following);
+
+      const notFollowing = following.filter((user) => !followerSet.has(user));
+      const fansList = followers.filter((user) => !followingSet.has(user));
+      const mutualCount = following.length - notFollowing.length;
+
       setNotFollowingBack(notFollowing);
       setFans(fansList);
       setPendingRequests(pendingRequestsList);
       setRecentlyUnfollowed(recentlyUnfollowedList);
       setBlockedProfiles(blockedProfilesList);
+      setStats({
+        followers: followers.length,
+        following: following.length,
+        mutual: mutualCount,
+      });
       setShowResults(true);
 
-      // Smoothly scroll down to the results section for a better user experience.
-      setTimeout(() => {
+      window.setTimeout(() => {
         resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 100);
-
     } catch (err) {
-      alert('Error processing ZIP file. It might be corrupted or in an unexpected format.');
       console.error(err);
+      setError('Could not read this ZIP file. It may be corrupted or in an unexpected format.');
     }
 
     setLoading(false);
   };
 
-  /**
-   * Resets the entire application state to allow for a new file upload.
-   */
-  const handleDelete = () => {
+  const handleReset = () => {
     setFile(null);
     setNotFollowingBack([]);
     setFans([]);
     setPendingRequests([]);
     setRecentlyUnfollowed([]);
     setBlockedProfiles([]);
+    setStats({ followers: 0, following: 0, mutual: 0 });
     setShowResults(false);
+    setError(null);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   return (
-    <div className="w-full max-w-2xl mx-auto px-4 py-10">
-      <div className="text-center mb-8">
-        <h1 className="text-2xl font-semibold text-gray-800 mb-2">
-          Instagram Follower Analysis
-        </h1>
-        <p className="text-gray-600">
-          Upload your Instagram data to analyze your followers
-        </p>
+    <div className="w-full max-w-5xl mx-auto px-5 sm:px-8 pt-12 pb-20 sm:pt-16">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-8 border-b border-[var(--color-border)]">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[var(--color-ink)]">
+            Analyze export
+          </h1>
+          <p className="mt-1.5 text-sm text-[var(--color-ink-secondary)]">
+            Drop your Instagram JSON data export ZIP below. Processing stays entirely on your device.
+          </p>
+        </div>
+        <Link
+          to="/tutorial"
+          className="text-sm text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] underline underline-offset-4 decoration-[var(--color-border-strong)] hover:decoration-[var(--color-ink)] transition-colors whitespace-nowrap w-fit"
+        >
+          How to get the ZIP
+        </Link>
       </div>
 
-      <div className="bg-white p-6 rounded-lg shadow-sm">
-        {/* Conditional rendering: Show the upload area if no file is selected. */}
+      {/* Dropzone or selected file row */}
+      <div className="mt-8">
         {!file ? (
-          <div className="space-y-4">
-            {/* The Dropzone Area */}
-            <div 
-              // Dynamically change styles when a file is dragged over.
-              className={`border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors ${
-                isDragging
-                  ? 'border-[var(--color-primary)] bg-violet-50'
-                  : 'border-gray-300 hover:border-[var(--color-primary)]'
-              }`}
-              // Attach all necessary event handlers for both click and drag-and-drop.
-              onClick={() => fileInputRef.current?.click()}
-              onDragEnter={handleDragEnter}
-              onDragLeave={handleDragLeave}
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => fileInputRef.current?.click()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
+            onDragEnter={handleDragEnter}
+            onDragLeave={handleDragLeave}
+            onDragOver={handleDragOver}
+            onDrop={handleDrop}
+            className={`w-full border border-dashed rounded-md px-6 py-14 sm:py-16 text-center cursor-pointer transition-colors focus:outline-none focus:border-[var(--color-ink)] ${
+              isDragging
+                ? 'border-[var(--color-primary-ink)] bg-[var(--color-primary)]/5'
+                : 'border-[var(--color-border-strong)] hover:border-[var(--color-ink)] bg-[var(--color-surface)]/50 hover:bg-[var(--color-surface)]'
+            }`}
+          >
+            <svg
+              className="mx-auto w-6 h-6 text-[var(--color-ink-secondary)]"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              strokeWidth={1.5}
             >
-              <svg
-                className="mx-auto h-12 w-12 text-[var(--color-primary)]"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-                />
-              </svg>
-              <p className="mt-2 text-sm text-gray-600">
-                <span className="font-medium text-[var(--color-primary)]">
-                  Click to upload
-                </span>{' '}
-                or drag and drop
-              </p>
-              <p className="text-xs text-gray-500 mt-1">
-                Instagram data export ZIP file only
-              </p>
-            </div>
-            
-            {/* The actual file input is hidden but triggered programmatically by the div's onClick. */}
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                d="M12 16V4m0 0l-4 4m4-4l4 4M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2"
+              />
+            </svg>
+            <p className="mt-3 text-sm text-[var(--color-ink)]">
+              <span className="font-medium underline underline-offset-4 decoration-[var(--color-border-strong)]">
+                Choose a ZIP file
+              </span>{' '}
+              <span className="text-[var(--color-ink-secondary)]">or drag and drop it here</span>
+            </p>
+            <p className="mt-1.5 font-mono text-xs text-[var(--color-ink-muted)]">
+              instagram-*.zip (JSON export)
+            </p>
             <input
               type="file"
               accept=".zip"
@@ -302,121 +287,90 @@ export default function UploadPage() {
             />
           </div>
         ) : (
-          // Otherwise, show the selected file and the "Analyze" button.
-          <div className="space-y-4">
-            <div className="flex items-center justify-between bg-gray-50 p-3 rounded-lg">
-              <div className="flex items-center space-x-2 overflow-hidden">
-                <svg
-                  className="h-5 w-5 text-[var(--color-primary)]"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"
-                  />
-                </svg>
-                <span className="text-sm font-medium text-gray-800 truncate">
-                  {file.name}
-                </span>
-              </div>
+          <div className="border-b border-[var(--color-border)] pb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-[var(--color-ink)] truncate font-mono">
+                {file.name}
+              </p>
+              <p className="mt-0.5 text-xs text-[var(--color-ink-muted)] tabular-nums">
+                {formatFileSize(file.size)} · Ready to analyze locally
+              </p>
+            </div>
+            <div className="flex items-center gap-4 flex-shrink-0">
               <button
-                onClick={handleDelete}
-                className="text-gray-400 hover:text-gray-600 transition-colors cursor-pointer"
-                aria-label="Remove file"
+                type="button"
+                onClick={handleReset}
+                disabled={loading}
+                className="text-sm text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] disabled:opacity-40 transition-colors cursor-pointer"
               >
-                <svg
-                  className="h-5 w-5"
-                  fill="currentColor"
-                  viewBox="0 0 20 20"
-                >
-                  <path
-                    fillRule="evenodd"
-                    d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
-                    clipRule="evenodd"
-                  />
-                </svg>
+                Remove
+              </button>
+              <button
+                type="button"
+                onClick={processFile}
+                disabled={loading}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium text-white bg-[var(--color-ink)] hover:bg-[#2A2A27] disabled:opacity-60 disabled:cursor-not-allowed rounded-md transition-colors cursor-pointer"
+              >
+                {loading && (
+                  <svg className="animate-spin w-3.5 h-3.5" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v3a5 5 0 00-5 5H4z" />
+                  </svg>
+                )}
+                <span>{loading ? 'Analyzing…' : showResults ? 'Re-run analysis' : 'Analyze archive'}</span>
               </button>
             </div>
-
-            <button
-              onClick={processFile}
-              disabled={loading}
-              className={`w-full flex justify-center items-center py-2.5 px-4 rounded-lg cursor-pointer text-white font-medium transition-colors ${
-                loading
-                  ? 'bg-[var(--color-primary)] cursor-not-allowed'
-                  : 'bg-[var(--color-primary)] hover:bg-[var(--color-primary)]/90'
-              }`}
-            >
-              {loading && (
-                <svg
-                  className="animate-spin -ml-1 mr-2 h-4 w-4 text-white"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle
-                    className="opacity-25"
-                    cx="12"
-                    cy="12"
-                    r="10"
-                    stroke="currentColor"
-                    strokeWidth="4"
-                  ></circle>
-                  <path
-                    className="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  ></path>
-                </svg>
-              )}
-              {loading ? 'Analyzing...' : 'Analyze Followers'}
-            </button>
           </div>
         )}
 
-        {/* Display error messages if any exist. */}
         {error && (
-          <div className="mt-4 p-3 bg-red-50 text-red-700 rounded-lg text-sm">
+          <div
+            role="alert"
+            className="mt-4 py-3 px-4 border-l-2 border-[var(--color-danger)] bg-[var(--color-danger-bg)] text-sm text-[var(--color-danger)]"
+          >
             {error}
           </div>
         )}
       </div>
 
-      {/* Conditionally render the results list only when processing is complete. */}
+      {/* Results section */}
       {showResults && !loading && (
-        <div ref={resultsRef} className="mt-8 animate-fade-in">
-          <ResultsList 
-            unfollowers={notFollowingBack} 
-            fans={fans} 
+        <div ref={resultsRef} className="mt-10 animate-fade-in scroll-mt-20">
+          {/* Flat typographic summary ledger (no KPI cards) */}
+          <dl className="grid grid-cols-2 sm:grid-cols-4 gap-6 pb-10 mb-8 border-b border-[var(--color-border)]">
+            <div>
+              <dt className="text-xs text-[var(--color-ink-muted)]">Followers</dt>
+              <dd className="mt-1 text-2xl font-semibold tracking-[-0.02em] text-[var(--color-ink)] tabular-nums">
+                {stats.followers}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-[var(--color-ink-muted)]">Following</dt>
+              <dd className="mt-1 text-2xl font-semibold tracking-[-0.02em] text-[var(--color-ink)] tabular-nums">
+                {stats.following}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-[var(--color-ink-muted)]">Mutual</dt>
+              <dd className="mt-1 text-2xl font-semibold tracking-[-0.02em] text-[var(--color-ink)] tabular-nums">
+                {stats.mutual}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs text-[var(--color-ink-muted)]">Not following back</dt>
+              <dd className="mt-1 text-2xl font-semibold tracking-[-0.02em] text-[var(--color-primary-ink)] tabular-nums">
+                {notFollowingBack.length}
+              </dd>
+            </div>
+          </dl>
+
+          <ResultsList
+            unfollowers={notFollowingBack}
+            fans={fans}
             pendingRequests={pendingRequests}
             recentlyUnfollowed={recentlyUnfollowed}
             blockedProfiles={blockedProfiles}
           />
-        </div>
-      )}
-
-      {/* Show tutorial link when results are not yet visible. */}
-      {!showResults && (
-        <div className="mt-8 flex gap-2 bg-[var(--color-primary)]/10 p-3 rounded-lg border border-[var(--color-primary)]/20 text-[var(--color-primary)]">
-          <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
-            <path 
-              fillRule="evenodd" 
-              clipRule="evenodd" 
-              d="M12 19.5C16.1421 19.5 19.5 16.1421 19.5 12C19.5 7.85786 16.1421 4.5 
-              12 4.5C7.85786 4.5 4.5 7.85786 4.5 12C4.5 16.1421 7.85786 19.5 12 19.5ZM12 
-              21C16.9706 21 21 16.9706 21 12C21 7.02944 16.9706 3 12 3C7.02944 3 3 7.02944 
-              3 12C3 16.9706 7.02944 21 12 21ZM12.75 15V16.5H11.25V15H12.75ZM10.5 10.4318C10.5 
-              9.66263 11.1497 9 12 9C12.8503 9 13.5 9.66263 13.5 10.4318C13.5 10.739 13.3151 
-              11.1031 12.9076 11.5159C12.5126 11.9161 12.0104 12.2593 11.5928 12.5292L11.25 
-              12.7509V14.25H12.75V13.5623C13.1312 13.303 13.5828 12.9671 13.9752 12.5696C14.4818 
-              12.0564 15 11.3296 15 10.4318C15 8.79103 13.6349 7.5 12 7.5C10.3651 7.5 9 8.79103 
-              9 10.4318H10.5Z"
-            />
-          </svg>
-          <p>For tutorial <span className="underline cursor-pointer" onClick={() => navigate('/tutorial')}>Click Here</span></p>
         </div>
       )}
     </div>
