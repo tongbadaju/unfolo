@@ -56,7 +56,6 @@ export default function ResultsList({
 }) {
   const [activeTab, setActiveTab] = useState('unfollowers');
   const [searchTerm, setSearchTerm] = useState('');
-  const [sortOrder, setSortOrder] = useState('asc');
   const [copiedKey, copy] = useCopyToClipboard();
 
   const rawLists = useMemo(
@@ -74,17 +73,10 @@ export default function ResultsList({
 
   const filteredList = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
-    const matched = query
+    return query
       ? activeOriginalList.filter((u) => u.toLowerCase().includes(query))
-      : [...activeOriginalList];
-
-    matched.sort((a, b) =>
-      sortOrder === 'asc'
-        ? a.localeCompare(b, undefined, { sensitivity: 'base' })
-        : b.localeCompare(a, undefined, { sensitivity: 'base' }),
-    );
-    return matched;
-  }, [activeOriginalList, searchTerm, sortOrder]);
+      : activeOriginalList;
+  }, [activeOriginalList, searchTerm]);
 
   const handleCopyAll = () => {
     if (filteredList.length === 0) return;
@@ -182,17 +174,6 @@ export default function ResultsList({
         <div className="flex items-center gap-4 text-xs sm:text-sm">
           <button
             type="button"
-            onClick={() => setSortOrder((s) => (s === 'asc' ? 'desc' : 'asc'))}
-            className="text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] transition-colors cursor-pointer font-mono"
-            title="Toggle alphabetical order"
-          >
-            {sortOrder === 'asc' ? 'A–Z' : 'Z–A'}
-          </button>
-
-          <span className="h-3.5 w-px bg-[var(--color-border)]" aria-hidden="true" />
-
-          <button
-            type="button"
             onClick={handleCopyAll}
             disabled={filteredList.length === 0}
             className="text-[var(--color-ink-secondary)] hover:text-[var(--color-ink)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
@@ -228,7 +209,10 @@ export default function ResultsList({
           </p>
         </div>
       ) : (
-        <div className="max-h-[62vh] overflow-y-auto overflow-x-hidden overscroll-x-none">
+        <div
+          key={activeTab}
+          className="max-h-[62vh] overflow-y-auto overflow-x-hidden overscroll-x-none"
+        >
           <ul className="divide-y divide-[var(--color-border)]">
             {filteredList.map((username, idx) => {
               const isCopied = copiedKey === username;
